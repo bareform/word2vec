@@ -1,3 +1,4 @@
+from array import array
 import heapq
 from dataclasses import dataclass, field
 from typing import Optional
@@ -20,25 +21,46 @@ class HuffmanTree:
         root = heap[0]
 
         self.codes: dict[str, str] = {}
-        self.paths: dict[str, tuple[tuple[int, int], ...]] = {}
+        self.path_nodes = array("q")
+        self.path_bits = bytearray()
+        self.path_offsets: dict[str, tuple[int, int]] = {}
         self.node_count = 0
 
         def build_paths(
             node: HuffmanNode,
-            code: str = "",
-            path: tuple[tuple[int, int], ...] = (),
+            code: list[str],
+            path_nodes: list[int],
+            path_bits: bytearray,
         ) -> None:
             if node.left is None and node.right is None:
                 if node.symbol is not None:
-                    self.codes[node.symbol] = code or "0"
-                    self.paths[node.symbol] = path
+                    self.codes[node.symbol] = "".join(code) or "0"
+                    path_start = len(self.path_nodes)
+                    self.path_offsets[node.symbol] = (
+                        path_start,
+                        len(path_nodes),
+                    )
+                    self.path_nodes.extend(path_nodes)
+                    self.path_bits.extend(path_bits)
                 return
 
             node_index = self.node_count
             self.node_count += 1
             if node.left is not None:
-                build_paths(node.left, code + "0", path + ((node_index, 0),))
+                path_nodes.append(node_index)
+                path_bits.append(0)
+                code.append("0")
+                build_paths(node.left, code, path_nodes, path_bits)
+                code.pop()
+                path_bits.pop()
+                path_nodes.pop()
             if node.right is not None:
-                build_paths(node.right, code + "1", path + ((node_index, 1),))
+                path_nodes.append(node_index)
+                path_bits.append(1)
+                code.append("1")
+                build_paths(node.right, code, path_nodes, path_bits)
+                code.pop()
+                path_bits.pop()
+                path_nodes.pop()
 
-        build_paths(root)
+        build_paths(root, [], [], bytearray())

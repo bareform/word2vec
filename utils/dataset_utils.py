@@ -1,3 +1,4 @@
+from array import array
 from collections import Counter
 
 import torch
@@ -19,12 +20,14 @@ class TextDataset(data.Dataset):
         self.min_freq = min_freq
 
         dataset = load_dataset(*dataset_id)
-        texts = [line for line in dataset[split]["text"] if line.strip()]
-
+        split_data = dataset[split]
         self.tokenizer = lambda x: x.lower().split()
-        tokens = [self.tokenizer(sentence) for sentence in texts]
+        self.vocab = Counter()
+        for row in split_data:
+            sentence = row["text"]
+            if sentence.strip():
+                self.vocab.update(self.tokenizer(sentence))
 
-        self.vocab = Counter(token for sentence in tokens for token in sentence)
         if word2idx is None:
             words = [
                 word for word, count in self.vocab.items()
@@ -40,29 +43,48 @@ class TextDataset(data.Dataset):
                 for word, idx in self.word2idx.items()
         }
         self.padding_idx = len(self.word2idx)
-        self.samples = []
-        for sentence in tokens:
-            for idx, word in enumerate(sentence):
+        self.samples = array("q") if self.mode == "skip-gram" else []
+        for row in split_data:
+            sentence = row["text"]
+            if not sentence.strip():
+                continue
+            tokens = self.tokenizer(sentence)
+
+            if self.mode == "skip-gram":
+                token_indices = [self.word2idx.get(token) for token in tokens]
+                for idx, target_idx in enumerate(token_indices):
+                    if target_idx is None:
+                        continue
+                    for context_idx in range(
+                        max(0, idx - self.window_size),
+                        min(len(token_indices), idx + self.window_size + 1),
+                    ):
+                        context_word_idx = token_indices[context_idx]
+                        if context_idx != idx and context_word_idx is not None:
+                            self.samples.extend((target_idx, context_word_idx))
+                continue
+
+            for idx, word in enumerate(tokens):
                 if word not in self.word2idx:
                     continue
                 context = [
-                    sentence[i]
+                    tokens[i]
                     for i in range(
-                        max(0, idx - window_size),
-                        min(len(sentence), idx + window_size + 1),
+                        max(0, idx - self.window_size),
+                        min(len(tokens), idx + self.window_size + 1),
                     )
-                    if i != idx and sentence[i] in self.word2idx
+                    if i != idx and tokens[i] in self.word2idx
                 ]
                 if self.mode == "cbow" and context:
                     self.samples.append((context, word))
-                elif self.mode == "skip-gram":
-                    self.samples.extend((word, context_word) for context_word in context)
 
     @property
     def vocab_size(self) -> int:
         return len(self.word2idx) + 1
 
     def __len__(self) -> int:
+        if self.mode == "skip-gram":
+            return len(self.samples) // 2
         return len(self.samples)
 
     def __getitem__(self, idx: int) -> tuple[torch.Tensor, torch.Tensor]:
@@ -76,14 +98,15 @@ class TextDataset(data.Dataset):
                 torch.tensor(self.word2idx[target], dtype=torch.long),
             )
         elif self.mode == "skip-gram":
-            target, context = self.samples[idx]
+            target_idx = self.samples[2 * idx]
+            context_idx = self.samples[2 * idx + 1]
             return (
                 torch.tensor(
-                    self.word2idx[target],
+                    target_idx,
                     dtype=torch.long,
                 ),
                 torch.tensor(
-                    self.word2idx[context],
+                    context_idx,
                     dtype=torch.long,
                 ),
             )

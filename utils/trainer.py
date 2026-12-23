@@ -178,7 +178,10 @@ def main():
             internal_node_count=huffman_tree.node_count,
         )
 
-    max_path_length = max(len(path) for path in huffman_tree.paths.values())
+    max_path_length = max(
+        path_length
+        for _, path_length in huffman_tree.path_offsets.values()
+    )
     path_node_ids = torch.zeros(
         (train_dataset.vocab_size, max_path_length),
         dtype=torch.long,
@@ -192,17 +195,27 @@ def main():
         dtype=torch.bool,
     )
     for word, word_idx in train_dataset.word2idx.items():
-        path = huffman_tree.paths[word]
-        if path:
-            path_node_ids[word_idx, :len(path)] = torch.tensor(
-                [node_index for node_index, _ in path],
+        path_start, path_length = huffman_tree.path_offsets[word]
+        if path_length:
+            path_node_ids[word_idx, :path_length] = torch.tensor(
+                [
+                    huffman_tree.path_nodes[path_start + offset]
+                    for offset in range(path_length)
+                ],
                 dtype=torch.long,
             )
-            path_bits[word_idx, :len(path)] = torch.tensor(
-                [branch for _, branch in path],
+            path_bits[word_idx, :path_length] = torch.tensor(
+                [
+                    huffman_tree.path_bits[path_start + offset]
+                    for offset in range(path_length)
+                ],
                 dtype=torch.float32,
             )
-            path_mask[word_idx, :len(path)] = True
+            path_mask[word_idx, :path_length] = True
+
+    huffman_codes = huffman_tree.codes
+    internal_node_count = huffman_tree.node_count
+    del huffman_tree
 
     model = model.to(device)
     path_node_ids = path_node_ids.to(device)
@@ -291,7 +304,7 @@ def main():
                     "word2vec": model.state_dict(),
                     "optimizer_state_dict": optimizer.state_dict(),
                     "word2idx": train_dataset.word2idx,
-                    "huffman_codes": huffman_tree.codes,
+                    "huffman_codes": huffman_codes,
                 },
                 checkpoint_path,
             )
@@ -307,13 +320,12 @@ def main():
             "mode": args.mode,
             "vocab_size": train_dataset.vocab_size,
             "embedding_dim": args.embedding_dim,
-            "internal_node_count": huffman_tree.node_count,
+            "internal_node_count": internal_node_count,
             "padding_idx": train_dataset.padding_idx,
             "window_size": args.window_size,
             "word2idx": train_dataset.word2idx,
             "idx2word": train_dataset.idx2word,
-            "huffman_codes": huffman_tree.codes,
-            "huffman_paths": huffman_tree.paths,
+            "huffman_codes": huffman_codes,
         },
         checkpoint_path,
     )
